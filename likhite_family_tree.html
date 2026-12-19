@@ -3171,6 +3171,61 @@
       }
     }
 
+    // Opens/closes the WhatsApp, Scans and phone Menu sheets.
+    // setupEventListeners() runs again on every initApp() (reset, import),
+    // so this guard keeps these buttons from being wired twice.
+    let menusAndModalsWired = false;
+    function wireMenusAndModals() {
+      if (menusAndModalsWired) return;
+      menusAndModalsWired = true;
+
+      const openModal = (id) => {
+        const m = document.getElementById(id);
+        if (m) m.classList.add('open');
+      };
+      const closeModal = (id) => {
+        const m = document.getElementById(id);
+        if (m) m.classList.remove('open');
+      };
+      const on = (id, evt, fn) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener(evt, fn);
+      };
+      // From the phone menu: close the menu first, then open the next sheet.
+      const fromMenu = (fn) => () => { closeModal('mobileMenuModal'); fn(); };
+
+      // Desktop toolbar buttons
+      on('btnOpenWhatsApp', 'click', () => openModal('whatsappModal'));
+      on('btnOpenScans', 'click', () => openModal('scansModal'));
+      on('btnMobileMenu', 'click', () => openModal('mobileMenuModal'));
+
+      // Close (x) buttons
+      on('whatsappModalClose', 'click', () => closeModal('whatsappModal'));
+      on('modalClose', 'click', () => closeModal('scansModal'));
+      on('mobileMenuClose', 'click', () => closeModal('mobileMenuModal'));
+
+      // Phone menu actions
+      on('mBtnWhatsApp', 'click', fromMenu(() => openModal('whatsappModal')));
+      on('mBtnScans', 'click', fromMenu(() => openModal('scansModal')));
+      on('mBtnCloud', 'click', fromMenu(() => openModal('cloudModal')));
+      on('mBtnExport', 'click', fromMenu(exportJSON));
+      on('mImportFileInput', 'change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        closeModal('mobileMenuModal');
+        if (file) importJSON(file);
+        e.target.value = ''; // allow picking the same file again
+      });
+
+      // Tap the dark backdrop or press Esc to close these sheets
+      ['whatsappModal', 'scansModal', 'mobileMenuModal'].forEach((id) => {
+        const m = document.getElementById(id);
+        if (m) m.addEventListener('click', (e) => { if (e.target === m) closeModal(id); });
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') ['whatsappModal', 'scansModal', 'mobileMenuModal'].forEach(closeModal);
+      });
+    }
+
     function setupEventListeners() {
       const ws = document.getElementById('workspace');
 
@@ -3361,6 +3416,9 @@
           locateUser();
         });
       }
+
+      // WhatsApp, Scans and phone Menu (restored after the 2b8c1d7 cleanup)
+      wireMenusAndModals();
 
       // Export / Import / Reset buttons
       document.getElementById('btnExportJSON').addEventListener('click', exportJSON);
