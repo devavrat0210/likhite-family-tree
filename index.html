@@ -316,6 +316,10 @@
       font-weight: 600;
     }
 
+    .role-hidden {
+      display: none !important;
+    }
+
     #storageBadge {
       font-size: 0.75rem;
       color: #34d399;
@@ -1788,11 +1792,11 @@
         <input type="hidden" id="editNodeId">
         <div class="form-group">
           <label>Name (Devanagari / Marathi) *</label>
-          <input type="text" class="form-control" id="editNameMr" placeholder="e.g. देवव्रत">
+          <input type="text" class="form-control" id="editNameMr" maxlength="80" placeholder="e.g. देवव्रत">
         </div>
         <div class="form-group">
           <label>Name (English Transliteration) *</label>
-          <input type="text" class="form-control" id="editNameEn" placeholder="e.g. Devavrat">
+          <input type="text" class="form-control" id="editNameEn" maxlength="80" placeholder="e.g. Devavrat">
         </div>
         <div class="form-group">
           <label>Gender (लिंग) *</label>
@@ -1804,20 +1808,20 @@
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
           <div class="form-group">
             <label>Spouse Name (पती / पत्नीचे नाव)</label>
-            <input type="text" class="form-control" id="editSpouseMr" placeholder="उदा. सौ. ...">
+            <input type="text" class="form-control" id="editSpouseMr" maxlength="80" placeholder="उदा. सौ. ...">
           </div>
           <div class="form-group">
             <label>Spouse Name (English)</label>
-            <input type="text" class="form-control" id="editSpouseEn" placeholder="e.g. Mrs. ...">
+            <input type="text" class="form-control" id="editSpouseEn" maxlength="80" placeholder="e.g. Mrs. ...">
           </div>
         </div>
         <div class="form-group">
           <label>Date of Birth (Birthdate)</label>
-          <input type="text" class="form-control" id="editBirthdate" placeholder="e.g. 15 Aug 1985 or 1985-08-15">
+          <input type="text" class="form-control" id="editBirthdate" maxlength="40" placeholder="e.g. 15 Aug 1985 or 1985-08-15">
         </div>
         <div class="form-group">
           <label>Notes / City / Additional Information</label>
-          <input type="text" class="form-control" id="editNote" placeholder="e.g. Nagpur / Mumbai / Co-compiler">
+          <input type="text" class="form-control" id="editNote" maxlength="200" placeholder="e.g. Nagpur / Mumbai / Co-compiler">
         </div>
         <div style="display:flex; flex-direction:column; gap:8px; margin-top:10px;">
           <label class="form-check">
@@ -1854,11 +1858,11 @@
 
         <div class="form-group">
           <label>Name (Devanagari / Marathi) *</label>
-          <input type="text" class="form-control" id="addNameMr" placeholder="e.g. विआन">
+          <input type="text" class="form-control" id="addNameMr" maxlength="80" placeholder="e.g. विआन">
         </div>
         <div class="form-group">
           <label>Name (English Transliteration) *</label>
-          <input type="text" class="form-control" id="addNameEn" placeholder="e.g. Viaan">
+          <input type="text" class="form-control" id="addNameEn" maxlength="80" placeholder="e.g. Viaan">
         </div>
         <div class="form-group">
           <label>Gender (लिंग) *</label>
@@ -1870,20 +1874,20 @@
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
           <div class="form-group">
             <label>Spouse Name (पती / पत्नीचे नाव)</label>
-            <input type="text" class="form-control" id="addSpouseMr" placeholder="उदा. सौ. ...">
+            <input type="text" class="form-control" id="addSpouseMr" maxlength="80" placeholder="उदा. सौ. ...">
           </div>
           <div class="form-group">
             <label>Spouse Name (English)</label>
-            <input type="text" class="form-control" id="addSpouseEn" placeholder="e.g. Mrs. ...">
+            <input type="text" class="form-control" id="addSpouseEn" maxlength="80" placeholder="e.g. Mrs. ...">
           </div>
         </div>
         <div class="form-group">
           <label>Date of Birth (Birthdate)</label>
-          <input type="text" class="form-control" id="addBirthdate" placeholder="e.g. 2021-03-25 or 25 March 2021">
+          <input type="text" class="form-control" id="addBirthdate" maxlength="40" placeholder="e.g. 2021-03-25 or 25 March 2021">
         </div>
         <div class="form-group">
           <label>Notes / City / Location</label>
-          <input type="text" class="form-control" id="addNote" placeholder="e.g. Pune / USA">
+          <input type="text" class="form-control" id="addNote" maxlength="200" placeholder="e.g. Pune / USA">
         </div>
         <label class="form-check" style="margin-top:6px;">
           <input type="checkbox" id="addDeceased">
@@ -2018,6 +2022,74 @@
       return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
     }
 
+    // ---------------------------------------------------------------------
+    // Text safety helpers
+    // escapeHtml: use for every value placed into an innerHTML string.
+    // jsArg: use for a value passed as an argument inside an inline onclick.
+    // cleanText: use on every typed or imported text value before saving.
+    // ---------------------------------------------------------------------
+    const TEXT_LIMITS = { name_mr: 80, name_en: 80, spouse_mr: 80, spouse_en: 80, birthdate: 40, note: 200, branch_name: 120 };
+
+    function escapeHtml(value) {
+      return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function jsArg(value) {
+      return escapeHtml(JSON.stringify(String(value == null ? '' : value)));
+    }
+
+    function cleanText(value, maxLen) {
+      let str = String(value == null ? '' : value)
+        .replace(/[\u0000-\u001F\u007F]/g, ' ')  // control characters
+        .replace(/[<>]/g, '')                       // no markup
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (maxLen && str.length > maxLen) str = str.slice(0, maxLen).trim();
+      return str;
+    }
+
+    // Validates and cleans an imported tree. Returns a clean copy or throws.
+    function sanitizeImportedTree(rawTree) {
+      const seen = new Set();
+      let count = 0;
+      function walk(node, depth, expectedGen) {
+        if (!node || typeof node !== 'object' || Array.isArray(node)) throw new Error('A member entry is not an object.');
+        if (depth > 40) throw new Error('Tree is nested too deeply.');
+        if (++count > 5000) throw new Error('Tree has too many members.');
+        const id = typeof node.id === 'string' ? node.id : '';
+        if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw new Error('Invalid member id: ' + id.slice(0, 40));
+        if (seen.has(id)) throw new Error('Duplicate member id: ' + id);
+        seen.add(id);
+        const out = { id: id };
+        out.name_mr = cleanText(node.name_mr, TEXT_LIMITS.name_mr);
+        out.name_en = cleanText(node.name_en, TEXT_LIMITS.name_en);
+        if (!out.name_mr || !out.name_en) throw new Error('Member ' + id + ' is missing a name.');
+        const gen = Number(node.generation);
+        out.generation = Number.isInteger(gen) && gen > 0 ? gen : expectedGen;
+        if (node.gender === 'F' || node.gender === 'M') out.gender = node.gender;
+        ['spouse_mr', 'spouse_en', 'birthdate', 'note', 'branch_name'].forEach(k => {
+          const v = cleanText(node[k], TEXT_LIMITS[k]);
+          if (v) out[k] = v;
+        });
+        ['is_deceased', 'lineage_ended', 'is_user'].forEach(k => {
+          if (node[k] === true) out[k] = true;
+        });
+        if (node.children != null) {
+          if (!Array.isArray(node.children)) throw new Error('Children of ' + id + ' is not a list.');
+          if (node.children.length) out.children = node.children.map(c => walk(c, depth + 1, out.generation + 1));
+        }
+        return out;
+      }
+      const tree = walk(rawTree, 0, 1);
+      if (tree.id !== 'tukaji_1') throw new Error('The file does not start at the founding ancestor Tukaji (tukaji_1).');
+      return { tree: tree, count: count };
+    }
+
     function applyRolePermissions() {
       const savedRole = sessionStorage.getItem('likhite_family_role') || 'guest';
       currentUserRole = savedRole;
@@ -2045,6 +2117,12 @@
       if (resetBtn) {
         resetBtn.style.display = isAdmin ? 'inline-flex' : 'none';
       }
+
+      // 3. Import JSON replaces the whole tree for everyone, so it is Admin only
+      ['importFileInputWrapper', 'mImportFileInputWrapper'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('role-hidden', !isAdmin);
+      });
     }
 
     async function handleUnlockSubmit(e) {
@@ -2794,7 +2872,7 @@
 
       renderTree();
 
-      let badgesHtml = `<span class="drawer-badge">Generation: ${node.generation}</span>`;
+      let badgesHtml = `<span class="drawer-badge">Generation: ${escapeHtml(node.generation)}</span>`;
       const isFem = node.gender === 'F';
       badgesHtml += ` <span class="drawer-badge" style="background: ${isFem ? 'rgba(244, 63, 94, 0.2); color: #fb7185; border-color: #f43f5e;' : 'rgba(56, 189, 248, 0.2); color: #38bdf8;' }">${isFem ? '♀ Female (स्त्री)' : '♂ Male (पुरुष)'}</span>`;
 
@@ -2808,10 +2886,10 @@
         badgesHtml += ` <span class="drawer-badge" style="background: rgba(239, 68, 68, 0.2); color: #f87171; border-color: #ef4444;">✕ Lineage Ended</span>`;
       }
       if (node.birthdate) {
-        badgesHtml += ` <span class="drawer-badge" style="background: rgba(245, 158, 11, 0.2); color: #fbbf24;">🎂 Born: ${node.birthdate}</span>`;
+        badgesHtml += ` <span class="drawer-badge" style="background: rgba(245, 158, 11, 0.2); color: #fbbf24;">🎂 Born: ${escapeHtml(node.birthdate)}</span>`;
       }
       if (node.note) {
-        badgesHtml += ` <span class="drawer-badge" style="background: rgba(56, 189, 248, 0.2); color: #38bdf8;">${node.note}</span>`;
+        badgesHtml += ` <span class="drawer-badge" style="background: rgba(56, 189, 248, 0.2); color: #38bdf8;">${escapeHtml(node.note)}</span>`;
       }
 
       let childrenHtml = '';
@@ -2821,8 +2899,8 @@
             <div class="drawer-section-title">Children (${node.children.length})</div>
             <div style="display: flex; flex-wrap: wrap; gap: 6px;">
               ${node.children.map(c => `
-                <button class="btn" style="padding: 4px 10px; font-size: 0.8rem;" onclick="jumpToNode('${c.id}')">
-                  ${c.name_mr} (${c.name_en})
+                <button class="btn" style="padding: 4px 10px; font-size: 0.8rem;" onclick="jumpToNode(${jsArg(c.id)})">
+                  ${escapeHtml(c.name_mr)} (${escapeHtml(c.name_en)})
                 </button>
               `).join('')}
             </div>
@@ -2831,32 +2909,32 @@
       }
 
       content.innerHTML = `
-        <div class="drawer-name-mr">${node.name_mr}</div>
-        <div class="drawer-name-en">${node.name_en}</div>
+        <div class="drawer-name-mr">${escapeHtml(node.name_mr)}</div>
+        <div class="drawer-name-en">${escapeHtml(node.name_en)}</div>
         <div style="margin-top: 6px;">${badgesHtml}</div>
 
         ${(node.spouse_mr || node.spouse_en) ? `
           <div style="margin-top: 10px; padding: 10px 12px; background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 8px;">
             <div style="font-size: 0.72rem; color: #fbbf24; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 2px;">Spouse (पती / पत्नी):</div>
             <div style="font-size: 1.05rem; font-weight: 700; color: #fff; font-family: Mukta, sans-serif;">
-              💍 ${node.spouse_mr || ''} <span style="font-size: 0.85rem; color: #f59e0b; font-family: Outfit, sans-serif;">${node.spouse_en ? `(${node.spouse_en})` : ''}</span>
+              💍 ${escapeHtml(node.spouse_mr || '')} <span style="font-size: 0.85rem; color: #f59e0b; font-family: Outfit, sans-serif;">${node.spouse_en ? `(${escapeHtml(node.spouse_en)})` : ''}</span>
             </div>
           </div>
         ` : ''}
 
         <!-- Action Buttons in English -->
         <div class="action-button-group">
-          <button class="btn btn-save" style="justify-content: center;" onclick="openEditModal('${node.id}')">
+          <button class="btn btn-save" style="justify-content: center;" onclick="openEditModal(${jsArg(node.id)})">
             ✏️ Edit Person
           </button>
           ${currentUserRole === 'admin' ? `
-          <button class="btn btn-user" style="justify-content: center;" onclick="openAddChildModal('${node.id}', 'child')">
+          <button class="btn btn-user" style="justify-content: center;" onclick="openAddChildModal(${jsArg(node.id)}, 'child')">
             ➕ Add Child
           </button>
-          <button class="btn" style="justify-content: center;" onclick="openAddChildModal('${node.id}', 'sibling')">
+          <button class="btn" style="justify-content: center;" onclick="openAddChildModal(${jsArg(node.id)}, 'sibling')">
             ➕ Add Sibling
           </button>
-          <button class="btn btn-danger" style="justify-content: center;" onclick="deleteNode('${node.id}')">
+          <button class="btn btn-danger" style="justify-content: center;" onclick="deleteNode(${jsArg(node.id)})">
             🗑️ Delete
           </button>
           ` : `
@@ -2871,9 +2949,9 @@
           <div class="lineage-chain">
             ${path.map((p, idx) => `
               <div class="lineage-step">
-                <span class="step-gen">Gen ${p.generation}</span>
-                <strong style="color: ${p.id === node.id ? '#f59e0b' : '#fff'}; cursor: pointer;" onclick="jumpToNode('${p.id}')">${p.name_mr}</strong>
-                <span style="color: var(--text-muted); font-size: 0.8rem;">(${p.name_en})</span>
+                <span class="step-gen">Gen ${escapeHtml(p.generation)}</span>
+                <strong style="color: ${p.id === node.id ? '#f59e0b' : '#fff'}; cursor: pointer;" onclick="jumpToNode(${jsArg(p.id)})">${escapeHtml(p.name_mr)}</strong>
+                <span style="color: var(--text-muted); font-size: 0.8rem;">(${escapeHtml(p.name_en)})</span>
                 ${idx < path.length - 1 ? '<span class="lineage-arrow">&darr;</span>' : ''}
               </div>
             `).join('')}
@@ -2883,7 +2961,7 @@
         ${childrenHtml}
 
         <div class="drawer-section">
-          <button class="btn btn-user" style="width: 100%; justify-content: center; margin-top: 10px;" onclick="centerOnNode('${node.id}')">
+          <button class="btn btn-user" style="width: 100%; justify-content: center; margin-top: 10px;" onclick="centerOnNode(${jsArg(node.id)})">
             Center Camera on Node
           </button>
         </div>
@@ -2902,7 +2980,7 @@
     }
 
     function centerOnNode(nodeId) {
-      const g = document.querySelector(`g.node-group[data-id="${nodeId}"]`);
+      const g = document.querySelector(`g.node-group[data-id="${CSS.escape(String(nodeId))}"]`);
       if (g) {
         const transform = g.getAttribute('transform');
         const match = transform.match(/translate\(([^,]+),\s*([^)]+)\)/);
@@ -2952,13 +3030,13 @@
       const node = state.allNodesMap.get(nodeId);
       if (!node) return;
 
-      const nameMr = document.getElementById('editNameMr').value.trim();
-      const nameEn = document.getElementById('editNameEn').value.trim();
-      const gender = document.getElementById('editGender').value;
-      const spMr = document.getElementById('editSpouseMr').value.trim();
-      const spEn = document.getElementById('editSpouseEn').value.trim();
-      const bdate = document.getElementById('editBirthdate').value.trim();
-      const note = document.getElementById('editNote').value.trim();
+      const nameMr = cleanText(document.getElementById('editNameMr').value, TEXT_LIMITS.name_mr);
+      const nameEn = cleanText(document.getElementById('editNameEn').value, TEXT_LIMITS.name_en);
+      const gender = document.getElementById('editGender').value === 'F' ? 'F' : 'M';
+      const spMr = cleanText(document.getElementById('editSpouseMr').value, TEXT_LIMITS.spouse_mr);
+      const spEn = cleanText(document.getElementById('editSpouseEn').value, TEXT_LIMITS.spouse_en);
+      const bdate = cleanText(document.getElementById('editBirthdate').value, TEXT_LIMITS.birthdate);
+      const note = cleanText(document.getElementById('editNote').value, TEXT_LIMITS.note);
       const deceased = document.getElementById('editDeceased').checked;
       const ended = document.getElementById('editLineageEnded').checked;
 
@@ -3024,10 +3102,10 @@
       }
       const targetNodeId = document.getElementById('addParentNodeId').value;
       const relType = document.getElementById('addRelationType').value;
-      const nameMr = document.getElementById('addNameMr').value.trim();
-      const nameEn = document.getElementById('addNameEn').value.trim();
-      const bdate = document.getElementById('addBirthdate').value.trim();
-      const note = document.getElementById('addNote').value.trim();
+      const nameMr = cleanText(document.getElementById('addNameMr').value, TEXT_LIMITS.name_mr);
+      const nameEn = cleanText(document.getElementById('addNameEn').value, TEXT_LIMITS.name_en);
+      const bdate = cleanText(document.getElementById('addBirthdate').value, TEXT_LIMITS.birthdate);
+      const note = cleanText(document.getElementById('addNote').value, TEXT_LIMITS.note);
 
       if (!nameMr || !nameEn) {
         alert("Please provide both Devanagari and English names.");
@@ -3057,9 +3135,9 @@
       const baseSlug = nameEn.toLowerCase().replace(/[^a-z0-9]/g, '_') || 'person';
       const newId = `${baseSlug}_${gen}_${Date.now().toString().slice(-4)}`;
 
-      const gender = document.getElementById('addGender').value || 'M';
-      const spMr = document.getElementById('addSpouseMr').value.trim();
-      const spEn = document.getElementById('addSpouseEn').value.trim();
+      const gender = document.getElementById('addGender').value === 'F' ? 'F' : 'M';
+      const spMr = cleanText(document.getElementById('addSpouseMr').value, TEXT_LIMITS.spouse_mr);
+      const spEn = cleanText(document.getElementById('addSpouseEn').value, TEXT_LIMITS.spouse_en);
       const isDec = document.getElementById('addDeceased').checked;
 
       const newPerson = {
@@ -3081,7 +3159,7 @@
       state.parentMap.clear();
       indexData(familyData.tree, null);
 
-      saveToStorage();
+      saveToStorage('Added ' + nameEn);
       updateStats();
 
       document.getElementById('addChildModal').classList.remove('open');
@@ -3139,21 +3217,40 @@
     }
 
     function importJSON(file) {
+      if (currentUserRole !== 'admin') {
+        alert('Only Admin can import a family tree file.');
+        return;
+      }
+      if (!file) return;
+      if (file.size > 900 * 1024) {
+        alert('This file is too large to be a family tree backup.');
+        return;
+      }
       const reader = new FileReader();
       reader.onload = function(e) {
+        let result;
         try {
           const imported = JSON.parse(e.target.result);
-          if (imported && imported.tree) {
-            familyData = imported;
-            saveToStorage();
-            initApp();
-            alert("Family tree loaded successfully!");
-          } else {
-            alert("Invalid JSON family tree file format.");
+          if (!imported || typeof imported !== 'object' || !imported.tree) {
+            throw new Error('The file has no "tree" section.');
           }
+          result = sanitizeImportedTree(imported.tree);
         } catch (err) {
-          alert("Error reading JSON file: " + err.message);
+          alert("This file can't be imported: " + err.message);
+          return;
         }
+        // Re-check in case the user logged off while the file was being read
+        if (currentUserRole !== 'admin') return;
+        const ok = confirm(`Replace the live family tree for everyone with this file (${result.count} members)?\n\nTip: use Export JSON first to keep a backup of the current tree.`);
+        if (!ok) return;
+        familyData = {
+          metadata: JSON.parse(JSON.stringify(familyData.metadata || DEFAULT_DATA.metadata)),
+          tree: result.tree
+        };
+        saveToStorage(`Imported JSON (${result.count} members)`);
+        document.getElementById('detailDrawer').classList.remove('open');
+        reindexAndRender();
+        showToast(`Family tree imported (${result.count} members)`, '📂');
       };
       reader.readAsText(file);
     }
@@ -3163,12 +3260,68 @@
         alert('Reset functionality is only available to Admin.');
         return;
       }
-      if (confirm("Reset all edits and return to original family tree?")) {
-        localStorage.removeItem(STORAGE_KEY);
-        familyData = JSON.parse(JSON.stringify(DEFAULT_DATA));
-        document.getElementById('storageBadge').style.display = 'none';
-        initApp();
-      }
+      if (!confirm("Reset the live family tree for everyone back to the original 1992 tree?\n\nAll edits, added members and deletions will be lost. Use Export JSON first if you want a backup.")) return;
+      familyData = JSON.parse(JSON.stringify(DEFAULT_DATA));
+      // saveToStorage writes localStorage and pushes the reset to Firestore,
+      // so the old cloud copy does not come back on the next reload.
+      saveToStorage('Reset to original 1992 tree');
+      document.getElementById('detailDrawer').classList.remove('open');
+      reindexAndRender();
+    }
+
+    // Opens/closes the WhatsApp, Scans and phone Menu sheets.
+    // setupEventListeners() runs again on every initApp() (reset, import),
+    // so this guard keeps these buttons from being wired twice.
+    let menusAndModalsWired = false;
+    function wireMenusAndModals() {
+      if (menusAndModalsWired) return;
+      menusAndModalsWired = true;
+
+      const openModal = (id) => {
+        const m = document.getElementById(id);
+        if (m) m.classList.add('open');
+      };
+      const closeModal = (id) => {
+        const m = document.getElementById(id);
+        if (m) m.classList.remove('open');
+      };
+      const on = (id, evt, fn) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener(evt, fn);
+      };
+      // From the phone menu: close the menu first, then open the next sheet.
+      const fromMenu = (fn) => () => { closeModal('mobileMenuModal'); fn(); };
+
+      // Desktop toolbar buttons
+      on('btnOpenWhatsApp', 'click', () => openModal('whatsappModal'));
+      on('btnOpenScans', 'click', () => openModal('scansModal'));
+      on('btnMobileMenu', 'click', () => openModal('mobileMenuModal'));
+
+      // Close (x) buttons
+      on('whatsappModalClose', 'click', () => closeModal('whatsappModal'));
+      on('modalClose', 'click', () => closeModal('scansModal'));
+      on('mobileMenuClose', 'click', () => closeModal('mobileMenuModal'));
+
+      // Phone menu actions
+      on('mBtnWhatsApp', 'click', fromMenu(() => openModal('whatsappModal')));
+      on('mBtnScans', 'click', fromMenu(() => openModal('scansModal')));
+      on('mBtnCloud', 'click', fromMenu(() => openModal('cloudModal')));
+      on('mBtnExport', 'click', fromMenu(exportJSON));
+      on('mImportFileInput', 'change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        closeModal('mobileMenuModal');
+        if (file) importJSON(file);
+        e.target.value = ''; // allow picking the same file again
+      });
+
+      // Tap the dark backdrop or press Esc to close these sheets
+      ['whatsappModal', 'scansModal', 'mobileMenuModal'].forEach((id) => {
+        const m = document.getElementById(id);
+        if (m) m.addEventListener('click', (e) => { if (e.target === m) closeModal(id); });
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') ['whatsappModal', 'scansModal', 'mobileMenuModal'].forEach(closeModal);
+      });
     }
 
     function setupEventListeners() {
@@ -3362,12 +3515,16 @@
         });
       }
 
+      // WhatsApp, Scans and phone Menu (restored after the 2b8c1d7 cleanup)
+      wireMenusAndModals();
+
       // Export / Import / Reset buttons
       document.getElementById('btnExportJSON').addEventListener('click', exportJSON);
       document.getElementById('importFileInput').addEventListener('change', (e) => {
         if (e.target.files && e.target.files[0]) {
           importJSON(e.target.files[0]);
         }
+        e.target.value = '';
       });
       document.getElementById('btnResetTree').addEventListener('click', resetToDefault);
 
@@ -3465,8 +3622,8 @@
         }
 
         const matches = Array.from(state.allNodesMap.values()).filter(n => 
-          n.name_mr.toLowerCase().includes(query) || 
-          n.name_en.toLowerCase().includes(query) ||
+          String(n.name_mr || '').toLowerCase().includes(query) || 
+          String(n.name_en || '').toLowerCase().includes(query) ||
           (n.birthdate && n.birthdate.toLowerCase().includes(query))
         ).slice(0, 10);
 
@@ -3474,12 +3631,12 @@
           searchResults.innerHTML = '<div style="padding: 10px; color: var(--text-muted); font-size: 0.85rem;">No matches found</div>';
         } else {
           searchResults.innerHTML = matches.map(m => `
-            <div class="search-item" onclick="jumpToNode('${m.id}'); document.getElementById('searchResults').style.display='none';">
+            <div class="search-item" onclick="jumpToNode(${jsArg(m.id)}); document.getElementById('searchResults').style.display='none';">
               <div>
-                <strong style="color: #fff; font-family: Mukta, sans-serif;">${m.name_mr}</strong>
-                <span style="color: var(--accent); font-size: 0.8rem; margin-left: 6px;">(${m.name_en})</span>
+                <strong style="color: #fff; font-family: Mukta, sans-serif;">${escapeHtml(m.name_mr)}</strong>
+                <span style="color: var(--accent); font-size: 0.8rem; margin-left: 6px;">(${escapeHtml(m.name_en)})</span>
               </div>
-              <span style="font-size: 0.72rem; color: var(--text-muted);">Gen ${m.generation}</span>
+              <span style="font-size: 0.72rem; color: var(--text-muted);">Gen ${escapeHtml(m.generation)}</span>
             </div>
           `).join('');
         }
@@ -3593,7 +3750,7 @@
           </div>
         </button>
 
-        <label class="menu-action-btn" style="cursor: pointer;">
+        <label class="menu-action-btn" id="mImportFileInputWrapper" style="cursor: pointer;">
           <span class="m-icon">📂</span>
           <div class="m-text">
             <strong>Import JSON</strong>
