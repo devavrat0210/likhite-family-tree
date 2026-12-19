@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; frame-src https://likhite-family-tree.firebaseapp.com; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Murbadkar Likhite Family Tree (12 Generations)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -2263,8 +2265,9 @@
     }
   </style>
   <!-- Google Firebase SDKs (Cloud Live Sync) -->
-  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+  <script src="vendor/firebase/10.8.0/firebase-app-compat.js"></script>
+  <script src="vendor/firebase/10.8.0/firebase-auth-compat.js"></script>
+  <script src="vendor/firebase/10.8.0/firebase-firestore-compat.js"></script>
 
 </head>
 <body>
@@ -2278,7 +2281,7 @@
       <div class="password-subheading">Murbadkar Likhite Family Portal</div>
       <div class="password-desc">
         This is a private family archive spanning 12 generations.<br>
-        Please enter the family password to access the portal.
+        Please enter the family password to sign in.
       </div>
 
             <form id="passwordForm" onsubmit="handleUnlockSubmit(event);">
@@ -2680,22 +2683,43 @@
   <script>
     
 
-        // =========================================================================
-    // ACCESS CONTROL (ROLE-BASED SHA-256 AUTHENTICATION)
-    // Admin Password: "likhiteadmin" -> Full permissions (Add Child/Sibling, Delete, Reset)
-    // Guest Password: "likhitefamily" -> Edit details allowed; Add Child/Sibling & Reset disabled
     // =========================================================================
-    const ADMIN_PASSWORD_HASH = "c5af197267b337c8628e19bff0917cda8a5c5a8e3de3be3e5bc39bbf7c04f382";
-    const GUEST_PASSWORD_HASH = "c7d4d474041934d45ddd358d5a64d9a68866279b11db55f5b953bb20040c9cdf";
+    // ACCESS CONTROL (FIREBASE AUTHENTICATION)
+    // Each role is one Firebase Auth account. Passwords are checked by Google,
+    // never stored in this file. Firestore Security Rules enforce the roles:
+    //   Admin -> full control (add, delete, import, reset, version history)
+    //   Guest -> edit details of existing members (small changes only)
+    // =========================================================================
+    const ACCOUNT_EMAILS = {
+      admin: 'likhiteadmin@likhite-family-tree.firebaseapp.com',
+      guest: 'likhitefamily@likhite-family-tree.firebaseapp.com'
+    };
     let currentUserRole = 'guest'; // 'admin' or 'guest'
     let isAppInitialized = false;
+    let firebaseAuth = null;
 
-    async function sha256(message) {
-      const msgBuffer = new TextEncoder().encode(message);
-      const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
-      const hashArray = Array.from(new Uint8Array(hashBuffer));
-      return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+    function roleForUser(user) {
+      const email = user && user.email ? user.email.toLowerCase() : '';
+      if (email === ACCOUNT_EMAILS.admin) return 'admin';
+      if (email === ACCOUNT_EMAILS.guest) return 'guest';
+      return null;
     }
+
+    function ensureFirebaseApp() {
+      if (typeof firebase === 'undefined') return false;
+      if (!firebase.apps.length) {
+        firebase.initializeApp(getActiveFirebaseConfig());
+        const emu = window.__LIKHITE_EMULATORS__; // set only by the local test harness
+        if (emu) {
+          firebase.auth().useEmulator(emu.auth);
+          firebase.firestore().settings({ experimentalForceLongPolling: true });
+          firebase.firestore().useEmulator(emu.firestoreHost, emu.firestorePort);
+        }
+      }
+      if (!firebaseAuth) firebaseAuth = firebase.auth();
+      return true;
+    }
+
 
     // ---------------------------------------------------------------------
     // Text safety helpers
@@ -2766,8 +2790,6 @@
     }
 
     function applyRolePermissions() {
-      const savedRole = sessionStorage.getItem('likhite_family_role') || 'guest';
-      currentUserRole = savedRole;
       const isAdmin = currentUserRole === 'admin';
 
       // 1. Role Badge in Header
@@ -2798,79 +2820,116 @@
         const el = document.getElementById(id);
         if (el) el.classList.toggle('role-hidden', !isAdmin);
       });
+
+      // 4. Version history (restore) is Admin only
+      const historySection = document.getElementById('historySection');
+      if (historySection) historySection.classList.toggle('role-hidden', !isAdmin);
     }
 
     async function handleUnlockSubmit(e) {
       if (e) e.preventDefault();
       const input = document.getElementById('passwordInput');
       const roleSelect = document.getElementById('loginRole');
-      const selectedRole = roleSelect ? roleSelect.value : 'guest';
+      const selectedRole = roleSelect && roleSelect.value === 'admin' ? 'admin' : 'guest';
       const errorDiv = document.getElementById('passwordError');
-      const val = input.value.trim();
-      
+      const unlockBtn = document.getElementById('btnUnlock');
+      const val = input.value;
+
       if (!val) return;
+      errorDiv.classList.remove('show');
 
+      if (!ensureFirebaseApp()) {
+        errorDiv.textContent = "Couldn't load the sign-in service. Please check your internet connection and reload.";
+        errorDiv.classList.add('show');
+        return;
+      }
+
+      if (unlockBtn) unlockBtn.disabled = true;
       try {
-        const hashed = await sha256(val);
-        let authenticatedRole = null;
-
-        if (hashed === ADMIN_PASSWORD_HASH || val === 'likhiteadmin') {
-          authenticatedRole = 'admin';
-        } else if (hashed === GUEST_PASSWORD_HASH || val === 'likhitefamily') {
-          authenticatedRole = 'guest';
-        }
-
-        if (authenticatedRole) {
-          if (selectedRole === 'admin' && authenticatedRole !== 'admin') {
-            errorDiv.textContent = "Entered password is for Guest role, not Admin. Please choose Guest or enter admin password.";
-            errorDiv.classList.add('show');
-            return;
-          }
-
-          currentUserRole = authenticatedRole;
-          sessionStorage.setItem('likhite_family_auth', 'authenticated');
-          sessionStorage.setItem('likhite_family_role', authenticatedRole);
-          document.getElementById('passwordGate').style.display = 'none';
-          errorDiv.classList.remove('show');
-          applyRolePermissions();
-
-          if (!isAppInitialized) {
-            initApp();
-            isAppInitialized = true;
-          } else {
-            renderTree();
-          }
-        } else {
-          errorDiv.textContent = "Incorrect password. Please try again.";
-          errorDiv.classList.add('show');
-          input.select();
-        }
+        // Stay signed in only for this browser tab, like before.
+        await firebaseAuth.setPersistence(firebase.auth.Auth.Persistence.SESSION);
+        await firebaseAuth.signInWithEmailAndPassword(ACCOUNT_EMAILS[selectedRole], val);
+        input.value = '';
+        // onAuthStateChanged (in setupAuthGate) opens the portal.
       } catch (err) {
-        console.error("Crypto error:", err);
+        const code = err && err.code ? err.code : '';
+        let msg = "Incorrect password. Please try again.";
+        if (code === 'auth/too-many-requests') {
+          msg = "Too many attempts. Please wait a few minutes and try again.";
+        } else if (code === 'auth/network-request-failed') {
+          msg = "No internet connection. Please check your connection and try again.";
+        } else if (code === 'auth/user-disabled') {
+          msg = "This access has been turned off. Please contact Ajay Likhite.";
+        }
+        errorDiv.textContent = msg;
+        errorDiv.classList.add('show');
+        input.select();
+      } finally {
+        if (unlockBtn) unlockBtn.disabled = false;
       }
     }
 
-    function lockPortal() {
-      sessionStorage.removeItem('likhite_family_auth');
-      sessionStorage.removeItem('likhite_family_role');
-      currentUserRole = 'guest';
-      document.getElementById('passwordGate').style.display = 'flex';
+    function showGate() {
+      const gate = document.getElementById('passwordGate');
+      if (gate) gate.style.display = 'flex';
       const input = document.getElementById('passwordInput');
       if (input) {
         input.value = '';
         input.focus();
       }
+    }
+
+    function openPortalForRole(role) {
+      currentUserRole = role;
+      document.getElementById('passwordGate').style.display = 'none';
+      const err = document.getElementById('passwordError');
+      if (err) err.classList.remove('show');
+      applyRolePermissions();
+      if (!isAppInitialized) {
+        isAppInitialized = true;
+        initApp();
+      } else {
+        initFirebaseSync();
+        reindexAndRender();
+      }
+    }
+
+    function clearLocalFamilyData() {
+      // Don't leave family details behind on a shared computer.
+      try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+      try { localStorage.removeItem('likhite_firebase_config_v1'); } catch (e) {}
+      try {
+        sessionStorage.removeItem('likhite_family_auth');
+        sessionStorage.removeItem('likhite_family_role');
+      } catch (e) {}
+    }
+
+    function lockPortal() {
+      stopFirebaseSync();
+      clearLocalFamilyData();
+      currentUserRole = 'guest';
+      familyData = JSON.parse(JSON.stringify(DEFAULT_DATA));
+      const drawer = document.getElementById('detailDrawer');
+      if (drawer) drawer.classList.remove('open');
+      document.querySelectorAll('.modal-overlay.open').forEach(m => m.classList.remove('open'));
+      if (firebaseAuth) firebaseAuth.signOut().catch(() => {});
+      showGate();
       const err = document.getElementById('passwordError');
       if (err) err.classList.remove('show');
       showToast('Logged off successfully', '🚪');
     }
 
     function setupAuthGate() {
-      const isAuth = sessionStorage.getItem('likhite_family_auth') === 'authenticated';
       const gate = document.getElementById('passwordGate');
       const eyeBtn = document.getElementById('togglePasswordVisibility');
       const passInput = document.getElementById('passwordInput');
       const lockBtn = document.getElementById('btnLockPortal');
+
+      // Old versions kept a fake "logged in" flag here; it no longer grants anything.
+      try {
+        sessionStorage.removeItem('likhite_family_auth');
+        sessionStorage.removeItem('likhite_family_role');
+      } catch (e) {}
 
       if (eyeBtn && passInput) {
         eyeBtn.addEventListener('click', () => {
@@ -2890,15 +2949,34 @@
         });
       }
 
-      if (isAuth) {
-        gate.style.display = 'none';
-        applyRolePermissions();
-        initApp();
-        isAppInitialized = true;
-      } else {
-        gate.style.display = 'flex';
-        if (passInput) passInput.focus();
+      gate.style.display = 'flex';
+      if (passInput) passInput.focus();
+
+      if (!ensureFirebaseApp()) {
+        const errorDiv = document.getElementById('passwordError');
+        if (errorDiv) {
+          errorDiv.textContent = "Couldn't load the sign-in service. Please check your internet connection and reload.";
+          errorDiv.classList.add('show');
+        }
+        return;
       }
+
+      firebaseAuth.onAuthStateChanged((user) => {
+        const role = roleForUser(user);
+        if (user && !role) {
+          // Some other account: not allowed in.
+          firebaseAuth.signOut().catch(() => {});
+          return;
+        }
+        if (role) {
+          openPortalForRole(role);
+        } else if (isAppInitialized && document.getElementById('passwordGate').style.display === 'none') {
+          // Signed out elsewhere or the session ended.
+          stopFirebaseSync();
+          currentUserRole = 'guest';
+          showGate();
+        }
+      });
     }
 
 // Embedded Family Tree Data
@@ -2963,6 +3041,18 @@
     let isCloudSyncActive = false;
     let isApplyingRemoteUpdate = false;
     let isFirestoreListenerAttached = false;
+    let firestoreUnsubscribe = null;
+    let lastRemoteRev = 0;
+
+    function stopFirebaseSync() {
+      if (firestoreUnsubscribe) {
+        try { firestoreUnsubscribe(); } catch (e) {}
+      }
+      firestoreUnsubscribe = null;
+      isFirestoreListenerAttached = false;
+      isCloudSyncActive = false;
+      lastRemoteRev = 0;
+    }
 
     function showToast(msg, icon = '🟢') {
       const toast = document.getElementById('toastNotification');
@@ -2996,15 +3086,8 @@
     }
 
     function getActiveFirebaseConfig() {
-      try {
-        const saved = localStorage.getItem('likhite_firebase_config_v1');
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (parsed && parsed.apiKey && parsed.projectId) return parsed;
-        }
-      } catch (e) {
-        console.warn("Could not read saved firebase config", e);
-      }
+      // Only the family's own Firebase project is ever used. (An older version
+      // let anyone paste a different config here; that is gone on purpose.)
       if (DEFAULT_FIREBASE_CONFIG.apiKey && DEFAULT_FIREBASE_CONFIG.projectId) {
         return DEFAULT_FIREBASE_CONFIG;
       }
@@ -3026,20 +3109,13 @@
       if (isFirestoreListenerAttached) return;
 
       const config = getActiveFirebaseConfig();
-      const configInput = document.getElementById('firebaseConfigInput');
-      if (configInput && config) {
-        configInput.value = JSON.stringify(config, null, 2);
-      }
 
-      if (!config || !config.apiKey || !config.projectId) {
+      if (!config || !config.apiKey || !config.projectId || !ensureFirebaseApp() || !firebaseAuth.currentUser) {
         updateCloudStatusUI('local', 'Local Storage (Click for Cloud)', 'Status: Local Offline Mode', 'Live cloud sync is not configured yet. Edits are saved on this device only.');
         return;
       }
 
       try {
-        if (!firebase.apps.length) {
-          firebase.initializeApp(config);
-        }
         firebaseDb = firebase.firestore();
         firestoreDocRef = firebaseDb.collection('family_portal').doc('likhite_tree');
 
@@ -3048,9 +3124,10 @@
         isFirestoreListenerAttached = true;
 
         // Real-time listener: triggers whenever anyone makes an edit
-        firestoreDocRef.onSnapshot((doc) => {
+        firestoreUnsubscribe = firestoreDocRef.onSnapshot((doc) => {
           if (doc.exists) {
             const data = doc.data();
+            lastRemoteRev = Number.isInteger(data && data.rev) ? data.rev : 0;
             let remoteTree = null;
             let remoteMeta = null;
 
@@ -3092,8 +3169,8 @@
               isCloudSyncActive = true;
               updateCloudStatusUI('connected', `Live Cloud (Synced ${remoteTimestamp})`, 'Status: 🟢 Connected & Live', `Live multi-user sync is active. Last cloud update: ${remoteTimestamp}`);
             }
-          } else {
-            // First time seed: store as treeJson string to bypass Firestore nested limits!
+          } else if (currentUserRole === 'admin') {
+            // First time seed (Admin only): store as treeJson string to bypass Firestore nested limits!
             console.log("Seeding initial family tree to Firestore as treeJson string...");
             const cleanTree = JSON.parse(JSON.stringify(familyData.tree || DEFAULT_DATA.tree));
             const cleanMeta = JSON.parse(JSON.stringify(familyData.metadata || DEFAULT_DATA.metadata));
@@ -3103,7 +3180,8 @@
               treeJson: payload,
               createdAt: firebase.firestore.FieldValue.serverTimestamp(),
               updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-              author: "Initial Digitization"
+              author: "Initial Digitization",
+              rev: 1
             }).then(() => {
               isCloudSyncActive = true;
               updateCloudStatusUI('connected', 'Live Cloud (Connected)', 'Status: 🟢 Connected & Seeded', 'Initial family database has been uploaded to Firestore successfully.');
@@ -3127,8 +3205,8 @@
     function handleFirestoreError(err) {
       const msg = err && err.message ? err.message : String(err);
       if (msg.includes('permission') || msg.includes('Missing or insufficient permissions')) {
-        updateCloudStatusUI('local', 'Permission Denied', 'Status: ⚠️ Permission Denied in Firestore', 'Your Firebase Firestore Rules are blocking access. Go to Firebase Console -> Firestore Database -> Rules tab, and change rules to allow read, write.');
-        showToast('Firestore Rules blocked save! Please check Rules tab in Firebase.', '⚠️');
+        updateCloudStatusUI('local', 'Change Not Saved', 'Status: ⚠️ Change Not Saved', "The family database didn't accept this change. Either someone else saved at the same moment, or the change needs Admin. The latest tree has been reloaded, so please try again.");
+        showToast("Change not saved. The latest tree was reloaded; please try again.", '⚠️');
       } else {
         updateCloudStatusUI('local', 'Cloud Error (Using Local)', 'Status: ⚠️ Cloud Connection Failed', `Error: ${msg}. Edits are being saved to your local storage.`);
         showToast('Cloud error: ' + msg, '⚠️');
@@ -3155,16 +3233,32 @@
           metadata: cleanMetadata
         });
 
-        firestoreDocRef.set({
+        const nextRev = (lastRemoteRev || 0) + 1;
+        lastRemoteRev = nextRev;
+        const now = firebase.firestore.FieldValue.serverTimestamp();
+        const note = String(authorNote || 'Edit').slice(0, 200);
+        const batch = firebaseDb.batch();
+        batch.set(firestoreDocRef, {
           treeJson: payload,
-          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-          lastAction: authorNote
-        }, { merge: true }).then(() => {
+          updatedAt: now,
+          lastAction: note,
+          rev: nextRev
+        }, { merge: true });
+        // Every save also keeps a copy in version history, so any mistake can be undone.
+        batch.set(firestoreDocRef.collection('history').doc(), {
+          treeJson: payload,
+          at: now,
+          by: currentUserRole === 'admin' ? 'admin' : 'guest',
+          action: note,
+          rev: nextRev
+        });
+        batch.commit().then(() => {
           const timeStr = new Date().toLocaleTimeString();
           updateCloudStatusUI('connected', `Live Cloud (Saved ${timeStr})`, 'Status: 🟢 Connected & Live', `All changes are saved to the cloud. (Last save: ${timeStr})`);
           showToast('Changes saved to family cloud!', '✅');
         }).catch(err => {
           console.error("Cloud save failed:", err);
+          if (lastRemoteRev === nextRev) lastRemoteRev = nextRev - 1;
           handleFirestoreError(err);
         });
       } catch (err) {
@@ -3215,6 +3309,74 @@
       dragStartY: 0
     };
 
+    async function loadVersionHistory() {
+      const list = document.getElementById('historyList');
+      if (!list) return;
+      list.textContent = '';
+      if (currentUserRole !== 'admin' || !firestoreDocRef) {
+        list.textContent = 'Version history is available to Admin while connected.';
+        return;
+      }
+      const btn = document.getElementById('btnLoadHistory');
+      if (btn) btn.disabled = true;
+      try {
+        const snap = await firestoreDocRef.collection('history').orderBy('at', 'desc').limit(30).get();
+        if (snap.empty) {
+          list.textContent = 'No saved versions yet. Versions are kept from now on, every time someone saves.';
+          return;
+        }
+        snap.forEach(docSnap => {
+          const v = docSnap.data();
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 0; border-top:1px solid #334155;';
+          const info = document.createElement('div');
+          info.style.cssText = 'font-size:0.8rem; color:#cbd5e1; min-width:0;';
+          const when = v.at && v.at.toDate ? v.at.toDate().toLocaleString() : 'Just now';
+          const top = document.createElement('div');
+          top.textContent = when + ' · ' + (v.by === 'admin' ? 'Admin' : 'Guest');
+          const bottom = document.createElement('div');
+          bottom.style.cssText = 'color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';
+          bottom.textContent = String(v.action || 'Edit');
+          info.appendChild(top);
+          info.appendChild(bottom);
+          const restore = document.createElement('button');
+          restore.type = 'button';
+          restore.className = 'btn';
+          restore.textContent = 'Restore';
+          restore.addEventListener('click', () => restoreVersion(v, when));
+          row.appendChild(info);
+          row.appendChild(restore);
+          list.appendChild(row);
+        });
+      } catch (err) {
+        console.error('Could not load history:', err);
+        list.textContent = "Couldn't load version history. Please try again.";
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function restoreVersion(version, whenLabel) {
+      if (currentUserRole !== 'admin') return;
+      let result;
+      try {
+        const parsed = JSON.parse(version.treeJson);
+        result = sanitizeImportedTree(parsed.tree);
+        if (!confirm(`Restore the family tree for everyone to the version from ${whenLabel} (${result.count} members)?`)) return;
+        familyData = {
+          metadata: parsed.metadata || JSON.parse(JSON.stringify(DEFAULT_DATA.metadata)),
+          tree: result.tree
+        };
+      } catch (err) {
+        alert("This version can't be restored: " + err.message);
+        return;
+      }
+      saveToStorage('Restored version from ' + whenLabel);
+      document.getElementById('cloudModal').classList.remove('open');
+      document.getElementById('detailDrawer').classList.remove('open');
+      reindexAndRender();
+    }
+
     function initApp() {
       try {
         state.allNodesMap.clear();
@@ -3234,36 +3396,13 @@
       const btnOpenCloud = document.getElementById('btnOpenCloudModal');
       const cloudBadge = document.getElementById('storageBadge');
       const cloudModalClose = document.getElementById('cloudModalClose');
-      const btnSaveConfig = document.getElementById('btnSaveCloudConfig');
+      const btnLoadHistory = document.getElementById('btnLoadHistory');
 
       if (btnOpenCloud) btnOpenCloud.addEventListener('click', () => cloudModal.classList.add('open'));
       if (cloudBadge) cloudBadge.addEventListener('click', () => cloudModal.classList.add('open'));
       if (cloudModalClose) cloudModalClose.addEventListener('click', () => cloudModal.classList.remove('open'));
 
-      if (btnSaveConfig) {
-        btnSaveConfig.addEventListener('click', () => {
-          const raw = document.getElementById('firebaseConfigInput').value.trim();
-          try {
-            // Clean up possible JS object notation
-            let jsonStr = raw;
-            if (!raw.startsWith('{')) {
-              jsonStr = '{' + raw + '}';
-            }
-            // Allow loose JS keys like apiKey: "..."
-            const parsed = Function('"use strict";return (' + raw + ')')();
-            if (parsed && parsed.apiKey && parsed.projectId) {
-              localStorage.setItem('likhite_firebase_config_v1', JSON.stringify(parsed));
-              showToast('Firebase configuration saved!', '✅');
-              cloudModal.classList.remove('open');
-              initFirebaseSync();
-            } else {
-              alert("Please enter a valid Firebase configuration containing at least 'apiKey' and 'projectId'.");
-            }
-          } catch (e) {
-            alert("Invalid configuration format. Please paste your firebaseConfig object. Error: " + e.message);
-          }
-        });
-      }
+      if (btnLoadHistory) btnLoadHistory.addEventListener('click', loadVersionHistory);
 
       // Initialize Firebase sync
       initFirebaseSync();
@@ -4349,28 +4488,15 @@
           </div>
         </div>
 
-        <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 10px;">
-          To enable live cloud sync for the whole family, paste your free Google Firebase config below:
-        </div>
-
-        <div style="margin-bottom: 14px;">
-          <label style="display:block; font-size:0.8rem; margin-bottom:6px; color:#cbd5e1; font-weight:600;">Firebase Configuration (JSON / Object):</label>
-          <textarea id="firebaseConfigInput" rows="7" style="width: 100%; background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 10px; color: #e2e8f0; font-family: monospace; font-size: 0.8rem;" placeholder='{
-  "apiKey": "AIzaSy...",
-  "projectId": "likhite-family-tree",
-  "appId": "..."
-}'></textarea>
-        </div>
-
-        <div style="display: flex; gap: 10px; justify-content: flex-end;">
-          <button type="button" class="btn" id="btnSaveCloudConfig" style="background:#10b981; color:#fff; font-weight:600;">Save & Connect Cloud</button>
-        </div>
-
-        <div style="margin-top: 18px; border-top: 1px solid #334155; padding-top: 12px; font-size: 0.78rem; color: #94a3b8; line-height: 1.45;">
-          <strong>Quick Setup (Free Google Firebase):</strong><br>
-          1. Go to <a href="https://console.firebase.google.com/" target="_blank" style="color: var(--accent); text-decoration: underline;">console.firebase.google.com</a> and click <strong>Create a project</strong>.<br>
-          2. Under <strong>Build &rarr; Firestore Database</strong>, click <strong>Create Database</strong> (test mode).<br>
-          3. Register a Web App (&lt;/&gt;) in the dashboard and paste the config here.
+        <div id="historySection" class="role-hidden">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px;">
+            <div style="font-weight:600; color:#cbd5e1; font-size:0.9rem;">Version history (Admin)</div>
+            <button type="button" class="btn" id="btnLoadHistory">Show recent versions</button>
+          </div>
+          <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:8px;">
+            Every save is kept. If something was changed or deleted by mistake, restore an earlier version.
+          </div>
+          <div id="historyList" style="max-height: 260px; overflow-y: auto;"></div>
         </div>
       </div>
     </div>

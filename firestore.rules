@@ -1,28 +1,75 @@
 rules_version = '2';
 
 // Firestore rules for the Likhite family tree.
-// The site has no Firebase Authentication, so these rules cannot tell Admin
-// from Guest. What they do: only the one tree document is reachable, nobody
-// can delete it, and every write must look like a real tree saved by the site.
+// Sign-in is Firebase Authentication with two accounts:
+//   likhiteadmin@likhite-family-tree.firebaseapp.com  -> Admin (full control)
+//   likhitefamily@likhite-family-tree.firebaseapp.com -> Guest (edit member details)
+// Nobody else can read or write anything.
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function isValidTreeWrite() {
-      let d = request.resource.data;
-      return d.keys().hasOnly(['treeJson', 'updatedAt', 'createdAt', 'lastAction', 'author'])
-        && d.treeJson is string
-        && d.treeJson.size() > 1000
-        && d.treeJson.size() < 500000
-        && d.treeJson.matches('[{]"tree":[{]"id":"tukaji_1",.*')
+    function signedInWith(email) {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.auth.token.email == email;
+    }
+    function isAdmin() {
+      return signedInWith('likhiteadmin@likhite-family-tree.firebaseapp.com');
+    }
+    function isFamily() {
+      return isAdmin() || signedInWith('likhitefamily@likhite-family-tree.firebaseapp.com');
+    }
+
+    function validTreeJson(t) {
+      return t is string
+        && t.size() > 1000
+        && t.size() < 500000
+        && t.matches('[{]"tree":[{]"id":"tukaji_1",.*');
+    }
+    function validTreeDoc(d) {
+      return d.keys().hasOnly(['treeJson', 'updatedAt', 'createdAt', 'lastAction', 'author', 'rev'])
+        && validTreeJson(d.treeJson)
         && d.updatedAt == request.time
+        && d.rev is int
         && (!('lastAction' in d) || (d.lastAction is string && d.lastAction.size() <= 200))
         && (!('author' in d) || (d.author is string && d.author.size() <= 200));
     }
+    // Guests edit one person at a time; a big jump in size means members
+    // were added or removed, which only Admin may do.
+    function smallChange() {
+      let diff = request.resource.data.treeJson.size() - resource.data.treeJson.size();
+      return diff <= 1500 && diff >= -1500;
+    }
 
     match /family_portal/likhite_tree {
-      allow read: if true;
-      allow create, update: if isValidTreeWrite();
+      allow read: if isFamily();
+      allow create: if isAdmin()
+        && validTreeDoc(request.resource.data)
+        && request.resource.data.rev == 1;
+      // rev must go up by exactly one, so two people saving at the same
+      // moment can't silently overwrite each other.
+      allow update: if isFamily()
+        && validTreeDoc(request.resource.data)
+        && request.resource.data.rev == resource.data.get('rev', 0) + 1
+        && (isAdmin() || smallChange());
       allow delete: if false;
+
+      // Every save also writes a copy here, in the same batch. Copies can
+      // never be changed or deleted, so any mistake can be restored.
+      match /history/{entryId} {
+        allow read: if isAdmin();
+        allow create: if isFamily()
+          && request.resource.data.keys().hasOnly(['treeJson', 'at', 'by', 'action', 'rev'])
+          && validTreeJson(request.resource.data.treeJson)
+          && request.resource.data.at == request.time
+          && request.resource.data.by == (isAdmin() ? 'admin' : 'guest')
+          && request.resource.data.action is string
+          && request.resource.data.action.size() <= 200
+          && request.resource.data.rev is int
+          && getAfter(/databases/$(database)/documents/family_portal/likhite_tree).data.rev == request.resource.data.rev
+          && getAfter(/databases/$(database)/documents/family_portal/likhite_tree).data.treeJson == request.resource.data.treeJson;
+        allow update, delete: if false;
+      }
     }
 
     match /{document=**} {
